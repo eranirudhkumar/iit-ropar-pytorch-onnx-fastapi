@@ -1,50 +1,175 @@
 # Fashion-MNIST ONNX API
 
-This project serves a clothing classifier. You send one photo. The API resizes it to a 28 x 28 grayscale image, runs a saved ONNX model, and returns one of ten class names.
+You send one clothing photo. The API turns it into a 28 x 28 grayscale image, runs a saved ONNX model, and returns one class number plus one class name.
 
-The model is already exported. This branch does not train a model.
+This branch serves the model. It does not train one.
 
-## What you will run
+Read this page in order. The pictures come first. Open a section only when you want the next level of detail.
 
-Two programs talk to each other:
+## Start here
 
-1. The API, a FastAPI service on port 8000.
-2. The app, a Streamlit page. In Docker it is published on port 8502. On your machine, Streamlit uses port 8501.
+Use two terminals. Stay in this project folder for every command.
 
-```text
-You
-  |
-  | open the page, or send an HTTP request
-  v
-Streamlit app                         optional, the page in the browser
-  |
-  | POST /predict with the image file
-  v
-FastAPI  (app/main.py)
-  |
-  | read the file, reject anything over 5 MB
-  v
-ONNXModel.predict  (app/inference.py)
-  |
-  | grayscale, 28 x 28, pixels divided by 255
-  v
-ONNX Runtime
-  |
-  | one forward pass on CPU
-  v
-artifacts/fashion_classifier.onnx
-  |
-  | 10 scores, one per class
-  v
-class name from artifacts/fashion_classifier_contract.json
-  |
-  v
-JSON back to you: {"prediction": 5, "message": "Sandal"}
+Terminal 1, the API:
+
+```bash
+uv sync
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## The ten classes
+Wait until the log says `ONNX model loaded successfully` and `Application startup complete`.
 
-The number in `prediction` is the position in this list. The text in `message` is the name at that position.
+Terminal 2, checks and the page:
+
+```bash
+curl http://127.0.0.1:8000/health/ready
+curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/predict
+uv sync --extra frontend --group dev
+API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.py
+```
+
+Open the Streamlit URL, usually http://127.0.0.1:8501. Upload a photo and press **Generate Prediction**.
+
+The page calls port 8002 when `API_BASE_URL` is not set. The command above points it at port 8000, which is the API you just started.
+
+A good prediction looks like this:
+
+```json
+{"prediction": 9, "message": "Ankle boot"}
+```
+
+`prediction` is the class number. `message` is the class name.
+
+## 1. Architecture
+
+This is the whole system. The page is optional. `curl` can call FastAPI directly.
+
+```mermaid
+flowchart TD
+  you[You]
+  page[Streamlit page]
+  api[FastAPI in app/main.py]
+  prep[ONNXModel in app/inference.py]
+  runtime[ONNX Runtime on CPU]
+  onnx[artifacts/fashion_classifier.onnx]
+  contract[artifacts/fashion_classifier_contract.json]
+
+  you -->|upload a photo| page
+  you -->|curl POST /predict| api
+  page -->|POST /predict| api
+  api -->|image bytes, max 5 MB| prep
+  prep -->|read ten class names| contract
+  prep -->|float32 image, shape 1 x 1 x 28 x 28| runtime
+  runtime -->|run the graph| onnx
+  onnx -->|10 logits| runtime
+  runtime -->|scores| prep
+  prep -->|class number| api
+  api -->|JSON prediction and message| you
+  api -->|same JSON| page
+```
+
+Each box has one job:
+
+| Box | Job | File |
+| --- | --- | --- |
+| Streamlit page | Upload form and result panel | `frontend/streamlit_app.py` |
+| FastAPI | HTTP, size check, JSON | `app/main.py` |
+| ONNXModel | Resize, scale, call the runtime | `app/inference.py` |
+| ONNX file | The trained graph, already exported | `artifacts/fashion_classifier.onnx` |
+| Contract | Input shape and the ten class names | `artifacts/fashion_classifier_contract.json` |
+
+The model is loaded once, when the API process starts. Every photo reuses that same session.
+
+## 2. Request flow
+
+This is one photo, in time order.
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant Page as Streamlit
+  participant API as FastAPI
+  participant Model as ONNXModel
+  participant ORT as ONNX Runtime
+
+  You->>Page: Choose a photo and press Generate Prediction
+  Page->>API: POST /predict, form field name file
+  API->>API: Read at most 5 MB plus 1 byte
+  alt File is larger than 5 MB
+    API-->>Page: HTTP 413
+  else File is small enough
+    API->>Model: predict(image_bytes)
+    Model->>Model: Grayscale, 28 x 28, divide by 255
+    Model->>ORT: input name images, shape 1,1,28,28
+    ORT-->>Model: logits, shape 1,10
+    Model-->>API: class number, for example 9
+    API-->>Page: prediction 9, message Ankle boot
+    Page-->>You: Show the name and the number
+  end
+```
+
+If you use `curl`, skip the Streamlit lines. The API steps stay the same.
+
+## 3. Maps
+
+Same system, three zoom levels. Level 1 is the machines. Level 2 is the folders. Level 3 is the function calls.
+
+### Level 1, ports
+
+| You run | Who listens | Address you open |
+| --- | --- | --- |
+| `uvicorn ... --port 8000` | API on this computer | http://127.0.0.1:8000/docs |
+| `streamlit run ...` with `API_BASE_URL=http://127.0.0.1:8000` | Page on this computer | http://127.0.0.1:8501 |
+| `docker compose up --build` | Page published, API private | http://127.0.0.1:8502 |
+
+Inside Docker, the page reaches the API at `http://backend:8000`. Port 8000 is not opened on your computer in that setup. Use the page on port 8502.
+
+### Level 2, folders
+
+```text
+pytorch-onnx-fastapi/
+  app/
+    main.py            routes: /health/live, /health/ready, /predict
+    inference.py       ONNXModel.predict
+    schemas.py         PredictionResponse
+  frontend/
+    streamlit_app.py   page
+    api_client.py      HTTP client used by the page
+    components/
+      input_form.py    upload button
+      result_view.py   class name and class number
+  artifacts/
+    fashion_classifier.onnx
+    fashion_classifier_contract.json
+  tests/               pytest
+  Dockerfile           API image
+  Dockerfile.frontend  page image
+  compose.yaml         both images
+  pyproject.toml       packages
+```
+
+A few Python files begin with a long block of lines that start with `#`. Python skips those lines. The live code is the part after that block.
+
+### Level 3, call chain
+
+```text
+frontend/streamlit_app.py
+  render_input_form()                         frontend/components/input_form.py
+  predict(base_url, image, filename)          frontend/api_client.py
+    POST {API_BASE_URL}/predict
+      predict(file)                           app/main.py
+        ONNXModel.predict(image_bytes)        app/inference.py
+          Pillow: grayscale 28 x 28
+          NumPy: divide by 255, shape 1,1,28,28
+          session.run(input name "images")
+        class_names[number]                  from the contract
+      PredictionResponse                      app/schemas.py
+  render_prediction_result(result)            frontend/components/result_view.py
+```
+
+## 4. Classes and model contract
+
+`prediction` is the row number. `message` is the name in that row.
 
 | Number | Name |
 | --- | --- |
@@ -59,86 +184,49 @@ The number in `prediction` is the position in this list. The text in `message` i
 | 8 | Bag |
 | 9 | Ankle boot |
 
-A photo of a shoe can still be labeled Sandal, Sneaker, or Ankle boot. The model picks the highest score. It does not explain why.
+The contract file fixes the tensor the ONNX file will accept:
 
-## What the model expects
+| Field | Value |
+| --- | --- |
+| Input name | `images` |
+| Input shape | `[1, 1, 28, 28]` |
+| Layout | NCHW: batch, channels, height, width |
+| Channels | 1, grayscale |
+| Pixel range | 0.0 to 1.0 |
+| Output name | `logits` |
+| Output shape | `[1, 10]` in the class order above |
 
-`artifacts/fashion_classifier_contract.json` is the written agreement between the file and the server.
+Both artifact files must be present. If either is missing, or the contract does not list ten names, or the ONNX input name is not `images`, the API stops during startup.
 
-- Input name: `images`
-- Input shape: `[1, 1, 28, 28]`
-- Layout: NCHW, which means batch, channels, height, width
-- One channel, because the photo is grayscale
-- Pixel values from 0.0 to 1.0
-- Output name: `logits`
-- Output shape: `[1, 10]`, ten raw scores in the class order above
+## 5. Commands, one step at a time
 
-The ONNX file is `artifacts/fashion_classifier.onnx`. Both files must sit in `artifacts/`. If either file is missing, the API refuses to start.
+You need Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
-## Folder map
-
-```text
-app/main.py                  HTTP routes
-app/inference.py             image prep and ONNX Runtime
-app/schemas.py               the JSON response shape
-frontend/streamlit_app.py    the page
-frontend/api_client.py       the page's HTTP calls
-frontend/components/         the upload form and the result panel
-artifacts/                   the ONNX file and the class contract
-tests/                       API and model checks
-Dockerfile                   API image
-Dockerfile.frontend          Streamlit image
-compose.yaml                 runs both images together
-pyproject.toml               Python packages
-```
-
-Some Python files start with a large commented block. Python ignores every line that starts with `#`. Those blocks are older examples. The running code is the part below them.
-
-## Before you start
-
-- Python 3.12
-- [uv](https://docs.astral.sh/uv/) for installs and commands
-- The two files in `artifacts/`
-
-Open a terminal in this folder. Every command below assumes that folder is the current directory.
-
-## 1. Install the API
+### Step 1, install the API
 
 ```bash
 uv sync
 ```
 
-`uv sync` reads `pyproject.toml` and `uv.lock`, then creates `.venv` and installs the API packages:
+This creates `.venv` and installs FastAPI, Uvicorn, ONNX Runtime, Pillow, NumPy, Pydantic, and python-multipart. python-multipart is what lets FastAPI read an uploaded file.
 
-- `fastapi` builds the HTTP service
-- `uvicorn` runs it
-- `onnxruntime` runs the ONNX file
-- `pillow` reads the photo
-- `numpy` holds the pixel grid
-- `pydantic` checks the JSON response
-- `python-multipart` lets FastAPI read an uploaded file
-
-## 2. Start the API
+### Step 2, start the API
 
 ```bash
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Read that command from left to right:
+| Piece | Meaning |
+| --- | --- |
+| `uv run` | Use this project's virtual environment |
+| `uvicorn` | The server program |
+| `app.main:app` | Object `app` in file `app/main.py` |
+| `--host 127.0.0.1` | This computer only |
+| `--port 8000` | Port |
 
-- `uv run` uses the project virtual environment
-- `uvicorn` is the server
-- `app.main:app` means the object named `app` inside `app/main.py`
-- `--host 127.0.0.1` accepts connections from this computer only
-- `--port 8000` is the port
+Leave that terminal open. Open http://127.0.0.1:8000/docs to try the routes in the browser.
 
-Leave this terminal open. The log line `ONNX model loaded successfully` means startup worked. `Application startup complete` means the server is listening.
-
-Open http://127.0.0.1:8000/docs for the interactive API page.
-
-## 3. Check that the model is loaded
-
-In a second terminal, from the same folder:
+### Step 3, health
 
 ```bash
 curl http://127.0.0.1:8000/health/live
@@ -148,7 +236,7 @@ curl http://127.0.0.1:8000/health/live
 {"status": "alive"}
 ```
 
-`alive` only means the process answered. It does not mean the model loaded.
+The process answered. The model might still be down.
 
 ```bash
 curl http://127.0.0.1:8000/health/ready
@@ -158,32 +246,19 @@ curl http://127.0.0.1:8000/health/ready
 {"status": "ready", "model": "loaded"}
 ```
 
-`ready` means `ONNXModel()` finished during startup. `GET /health` is the same check. It is hidden from the docs page.
+`ready` means `ONNXModel()` finished at startup. `GET /health` is the same check and is hidden from `/docs`.
 
-If the model failed to load, this returns HTTP 503:
-
-```json
-{"detail": "Model is not ready"}
-```
-
-## 4. Classify one image
-
-Use any PNG or JPEG. The server resizes it, so the original size does not have to be 28 x 28.
+### Step 4, one prediction with curl
 
 ```bash
 curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/predict
 ```
 
-`-F` sends `multipart/form-data`. The field name must be `file`, because the route argument is `file: UploadFile`.
-
-A successful body looks like this:
+`-F` sends a form. The field name is `file`. Any PNG or JPEG is fine. The server resizes it.
 
 ```json
-{"prediction": 9, "message": "Ankle boot"}
+{"prediction": 5, "message": "Sandal"}
 ```
-
-- `prediction` is an integer from 0 to 9
-- `message` is the class name for that integer
 
 The same call in Python:
 
@@ -201,77 +276,46 @@ response.raise_for_status()
 print(response.json())
 ```
 
-## 5. Errors from /predict
-
-| HTTP status | When it happens | Body |
-| --- | --- | --- |
-| 400 | The bytes are not a readable image | `{"detail": "Could not read that file as an image."}` |
-| 413 | The file is larger than 5 MB | `{"detail": "Image is larger than 5 MB."}` |
-| 422 | The request has no `file` field | FastAPI validation error |
-| 503 | The model is not on `app.state` | `{"detail": "Model is not ready"}` |
-| 500 | Inference failed for another reason | `{"detail": "Internal prediction error"}` |
-
-A 500 does not include the Python traceback. The traceback is written to the API log.
-
-## 6. Start the page
-
-Install the page packages once. `--extra frontend` adds `streamlit` and `requests`. `--group dev` adds `pytest`, which you need for the tests later.
+### Step 5, the page
 
 ```bash
 uv sync --extra frontend --group dev
-```
-
-The page's default API address is `http://127.0.0.1:8002`. The command in step 2 listens on port 8000, so set the address when you start the page:
-
-```bash
 API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.py
 ```
 
-Open the URL Streamlit prints, usually http://127.0.0.1:8501.
+`--extra frontend` adds Streamlit and requests. `--group dev` adds pytest.
 
 On the page:
 
-1. Use **Check API Health** in the sidebar. A ready API shows `Backend status: ready`.
+1. Sidebar, **Check API Health**. Success text is `Backend status: ready`.
 2. Upload a clothing photo.
 3. Press **Generate Prediction**.
-4. The panel shows the class name and the class number.
+4. Read the class name and the class number.
 
-If you press **Generate Prediction** with no file, the page shows `Upload a clothing image first.` and does not call the API.
+No file yet: the page shows `Upload a clothing image first.` and does not call the API.
 
-## 7. Run the tests
-
-With the dev packages installed:
+### Step 6, tests
 
 ```bash
 uv run pytest
 ```
 
-`tests/test_api.py` calls the routes with a stand-in model, so those tests do not need the ONNX file. `tests/test_inference.py` loads `artifacts/fashion_classifier.onnx` and runs one real prediction.
+`tests/test_api.py` uses a stand-in model, so those tests do not need the ONNX file. `tests/test_inference.py` loads the real ONNX file and runs one prediction.
 
-## 8. Run both with Docker
+### Step 7, Docker
 
 ```bash
 docker compose up --build
 ```
 
-What Compose does:
+Open http://127.0.0.1:8502. Stop with Ctrl+C, then `docker compose down` if you want the containers removed.
 
-- Builds the API from `Dockerfile` and names the container `pytorch-onnx-backend`.
-- The API listens on port 8000 inside the Docker network. That port is not published on your computer.
-- Builds the page from `Dockerfile.frontend`.
-- Publishes the page as http://127.0.0.1:8502.
-- Sets `API_BASE_URL` to `http://backend:8000`, which is the API container name.
-- Waits until `GET /health/ready` succeeds before starting the page.
+## 6. Code, line by line
 
-Stop it with Ctrl+C, or:
+Open one block at a time. Each block is the live code, then the lines in order.
 
-```bash
-docker compose down
-```
-
-## How startup works
-
-`app/main.py` creates one FastAPI object named `app`. Uvicorn imports that object and runs it.
+<details>
+<summary>Startup, app/main.py</summary>
 
 ```python
 @asynccontextmanager
@@ -282,30 +326,38 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         app.state.model = None
+
+app = FastAPI(
+    title="PyTorch to ONNX API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 ```
 
-Line by line:
+1. Uvicorn imports `app` from `app/main.py` and starts the lifespan.
+2. `app.state.model = None` means "not ready yet".
+3. `ONNXModel()` opens the ONNX file and the contract, then builds one CPU session.
+4. `yield` is the moment requests are allowed.
+5. On shutdown, `finally` drops the model reference.
+6. Later requests read `app.state.model`. They do not load the file again.
 
-1. `app.state.model = None` marks the model as unavailable.
-2. `ONNXModel()` opens the ONNX file, reads the contract, and builds one ONNX Runtime session.
-3. `yield` is the pause. Requests are served only after this line.
-4. When the process stops, the `finally` block drops the reference.
+`ONNXModel()` itself, in order:
 
-The model is loaded once. Each request reuses `app.state.model`.
+1. Path defaults to `artifacts/fashion_classifier.onnx`.
+2. The contract must be the file `fashion_classifier_contract.json` in that same folder.
+3. Missing file: `FileNotFoundError`, and the process does not stay up as ready.
+4. `class_names` must have length 10.
+5. Session provider is `CPUExecutionProvider`.
+6. The session input name must equal the contract input name, `images`.
 
-`ONNXModel()` does this before it returns:
+</details>
 
-1. Resolve `artifacts/fashion_classifier.onnx`. You can pass another path to the constructor. The contract file must be in the same folder and must be named `fashion_classifier_contract.json`.
-2. Stop if the ONNX file or the contract file is missing.
-3. Read `class_names`. Stop if the list does not have ten names.
-4. Create the session with `CPUExecutionProvider`.
-5. Read the input name from the session. Stop if it is not the contract's `input_name` (`images`).
-
-## How one prediction works
-
-`POST /predict` in `app/main.py` is a normal function, so FastAPI runs it in a worker thread. The ONNX call does not sit on the event loop.
+<details>
+<summary>POST /predict, app/main.py</summary>
 
 ```python
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
 def predict(http_request: Request, file: UploadFile = File(...)):
     model = getattr(http_request.app.state, "model", None)
     if model is None:
@@ -315,27 +367,36 @@ def predict(http_request: Request, file: UploadFile = File(...)):
     if len(image_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Image is larger than 5 MB.")
 
-    prediction = model.predict(image_bytes)
-    predicted_class = prediction[0]
-    return {
-        "prediction": predicted_class,
-        "message": model.class_names[predicted_class],
-    }
+    try:
+        prediction = model.predict(image_bytes)
+        predicted_class = prediction[0]
+        return {
+            "prediction": predicted_class,
+            "message": model.class_names[predicted_class],
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Internal prediction error")
 ```
 
-Line by line:
+1. This is a normal `def`, so FastAPI runs it on a worker thread. The ONNX call does not block the event loop.
+2. `File(...)` requires a form field named `file`. If it is missing, FastAPI returns 422 before this body runs.
+3. No model on `app.state`: return 503.
+4. `5 * 1024 * 1024` is 5 MB.
+5. `read(limit + 1)` stops after one extra byte, so a huge file is not stored in full.
+6. Longer than 5 MB: return 413.
+7. `model.predict` returns a one-item list, for example `[9]`.
+8. `prediction[0]` is the class number.
+9. `class_names[9]` is `Ankle boot`, from the contract order.
+10. `PredictionResponse` in `app/schemas.py` requires `prediction: int` and `message: str`.
+11. A bad image raises `ValueError` inside `predict`. The route turns that into HTTP 400.
+12. Any other failure is logged and returned as HTTP 500 with a fixed sentence. The traceback stays in the server log.
 
-1. `File(...)` means the form field `file` is required. A missing field is HTTP 422.
-2. Read `app.state.model`. If it is missing, return 503.
-3. `MAX_UPLOAD_BYTES` is `5 * 1024 * 1024`, which is 5 MB.
-4. `read(MAX_UPLOAD_BYTES + 1)` stops after 5 MB plus one byte. A larger file is not fully stored.
-5. More than 5 MB returns 413.
-6. `model.predict` returns a one-item list, such as `[9]`.
-7. `prediction[0]` is the class number.
-8. `class_names[predicted_class]` is the label, such as `Ankle boot`.
-9. `PredictionResponse` in `app/schemas.py` requires `prediction` to be an `int` and `message` to be a `str`. FastAPI builds the JSON from that object.
+</details>
 
-Inside `ONNXModel.predict`:
+<details>
+<summary>Image to class number, app/inference.py</summary>
 
 ```python
 with Image.open(io.BytesIO(image_bytes)) as image:
@@ -347,39 +408,41 @@ with Image.open(io.BytesIO(image_bytes)) as image:
 
 pixels /= 255.0
 input_array = np.ascontiguousarray(pixels.reshape(1, 1, 28, 28))
+
 outputs = self.session.run(None, {self.input_name: input_array})
 logits = outputs[0]
 predictions = np.argmax(logits, axis=1)
 return predictions.tolist()
 ```
 
-Line by line:
+1. `BytesIO` lets Pillow read the upload without a temp file on disk.
+2. `convert("L")` keeps one gray channel.
+3. `resize((28, 28))` matches the model. Bilinear is the resample filter.
+4. `np.array(..., copy=True)` copies pixels into `float32` before Pillow closes the image.
+5. `pixels /= 255.0` maps 0..255 onto 0.0..1.0. That matches `ToTensor()` in the contract.
+6. `reshape(1, 1, 28, 28)` adds batch and channel. Order is NCHW.
+7. `ascontiguousarray` packs the grid into one memory block for ONNX Runtime.
+8. `session.run` uses input name `images`.
+9. `outputs[0]` has shape `[1, 10]`. Column 0 is T-shirt/top. Column 9 is Ankle boot.
+10. `argmax` on axis 1 picks the highest score. That index is the class number.
+11. `tolist()` returns a plain Python list, such as `[9]`.
+12. If the logit shape is not `[1, 10]`, the method raises `RuntimeError`. The route returns HTTP 500.
+13. If Pillow cannot read the bytes, it raises `OSError`. The method turns that into `ValueError`, and the route returns HTTP 400: `Could not read that file as an image.`
 
-1. `BytesIO` lets Pillow read the upload as if it were a file.
-2. `convert("L")` makes one grayscale channel.
-3. `resize((28, 28))` matches the model, using bilinear resampling.
-4. `np.array(..., copy=True)` copies the pixels into a `float32` grid before Pillow closes the image.
-5. `pixels /= 255.0` moves values from 0..255 into 0.0..1.0. That is the same scale as `ToTensor()` in the contract.
-6. `reshape(1, 1, 28, 28)` adds the batch size and the channel. The result is NCHW.
-7. `ascontiguousarray` gives ONNX Runtime one packed block of memory.
-8. `session.run` executes the graph. The input dict key is `images`.
-9. `outputs[0]` is the logit matrix, shape `[1, 10]`.
-10. `argmax` picks the column with the highest score. That column number is the class.
-11. `tolist()` turns the NumPy result into a plain Python list.
+</details>
 
-If Pillow cannot read the bytes, `predict` raises `ValueError`. The route catches that and returns HTTP 400. A logit matrix that is not `[1, 10]` raises `RuntimeError`, and the route returns HTTP 500.
+<details>
+<summary>Page call, frontend/</summary>
 
-## How the page calls the API
-
-`frontend/streamlit_app.py` reads the API address once:
+The page reads the API address once:
 
 ```python
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8002")
 ```
 
-If the variable is unset, the page calls port 8002. Set `API_BASE_URL` when your API is on another port.
+Unset variable means port 8002. Set `API_BASE_URL` when the API is on another port.
 
-After you submit a file, the page calls `predict` in `frontend/api_client.py`:
+After a file is chosen, `frontend/api_client.py` sends it:
 
 ```python
 requests.request(
@@ -390,22 +453,35 @@ requests.request(
 )
 ```
 
-The client then checks that `prediction` is an integer and `message` is a string. `frontend/components/result_view.py` prints `message` as the class name and `prediction` as the class number.
+1. `rstrip('/')` avoids a double slash if the base URL already ends with `/`.
+2. The form field name is `file`, the same name FastAPI expects.
+3. Timeout is 15 seconds.
+4. The client accepts the JSON only when `prediction` is an int and `message` is a str. A bool is rejected, because `bool` is a subclass of `int` in Python.
+5. `result_view.py` shows `message` as the class name and `prediction` as the class number.
 
-Health uses a separate call:
+Health is a separate call: `GET {API_BASE_URL}/health/ready`. The client accepts it only when `status` is `ready`.
 
-```text
-GET {API_BASE_URL}/health/ready
-```
+</details>
 
-The client accepts the body only when `status` is `ready`.
+## 7. HTTP results
 
-## Packages by role
+| Status | When | Body |
+| --- | --- | --- |
+| 200 | Prediction worked | `{"prediction": 9, "message": "Ankle boot"}` |
+| 200 | Process is up | `{"status": "alive"}` |
+| 200 | Model is loaded | `{"status": "ready", "model": "loaded"}` |
+| 400 | Bytes are not a readable image | `{"detail": "Could not read that file as an image."}` |
+| 413 | File is larger than 5 MB | `{"detail": "Image is larger than 5 MB."}` |
+| 422 | No form field named `file` | FastAPI validation error |
+| 503 | Model is not on `app.state` | `{"detail": "Model is not ready"}` |
+| 500 | Inference failed for another reason | `{"detail": "Internal prediction error"}` |
 
-| Piece | Packages |
+## 8. Packages
+
+| Role | Packages |
 | --- | --- |
 | API | fastapi, uvicorn, onnxruntime, pillow, numpy, pydantic, python-multipart |
 | Page | streamlit, requests, plus the API packages |
 | Tests | pytest, pytest-cov, httpx |
 
-The API image installs the API row only (`uv sync --frozen --no-dev`). The page image adds the `frontend` extra.
+The API image runs `uv sync --frozen --no-dev`, so it does not install the page or the tests. The page image adds the `frontend` extra.

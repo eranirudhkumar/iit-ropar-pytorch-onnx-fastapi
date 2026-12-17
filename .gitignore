@@ -32,3 +32,6 @@ htmlcov/
 # Temporary files
 *.log
 *.tmp
+
+# ONNX export logs
+artifacts/export_report/

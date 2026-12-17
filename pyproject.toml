@@ -18,3 +18,14 @@ training = [
     "onnxscript>=0.7.2",
     "torch>=2.15.0",
 ]
+frontend = [
+    "requests>=2.34.2",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]

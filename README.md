@@ -28,9 +28,14 @@ uv sync --extra frontend --group dev
 API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.py
 ```
 
-Open the Streamlit URL, usually http://127.0.0.1:8501. Upload a photo and press **Generate Prediction**.
+Open http://127.0.0.1:8501. Upload a photo and press **Generate Prediction**.
 
-The page calls port 8002 when `API_BASE_URL` is not set. The command above points it at port 8000, which is the API you just started.
+Defaults for local use:
+
+- API: http://127.0.0.1:8000
+- Page: http://127.0.0.1:8501
+
+The page already uses `http://127.0.0.1:8000` when `API_BASE_URL` is not set. In Docker Compose, Compose sets `API_BASE_URL=http://backend:8000`.
 
 A good prediction looks like this:
 
@@ -118,11 +123,11 @@ Same system, three zoom levels. Level 1 is the machines. Level 2 is the folders.
 
 | You run | Who listens | Address you open |
 | --- | --- | --- |
-| `uvicorn ... --port 8000` | API on this computer | http://127.0.0.1:8000/docs |
-| `streamlit run ...` with `API_BASE_URL=http://127.0.0.1:8000` | Page on this computer | http://127.0.0.1:8501 |
-| `docker compose up --build` | Page published, API private | http://127.0.0.1:8502 |
+| `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` | API on this computer | http://127.0.0.1:8000/docs |
+| `API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.py` | Page on this computer | http://127.0.0.1:8501 |
+| `docker compose up --build` | Page published, API private to Docker | http://127.0.0.1:8501 |
 
-Inside Docker, the page reaches the API at `http://backend:8000`. Port 8000 is not opened on your computer in that setup. Use the page on port 8502.
+Inside Docker, `compose.yaml` maps the page as `8501:8501`. The page reaches the API at `http://backend:8000`. The backend only uses `expose: "8000"`, so port 8000 is not opened on your computer. Open the page at http://127.0.0.1:8501.
 
 ### Level 2, folders
 
@@ -285,6 +290,8 @@ API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.p
 
 `--extra frontend` adds Streamlit and requests. `--group dev` adds pytest.
 
+The page default is `http://127.0.0.1:8000`. Streamlit opens http://127.0.0.1:8501.
+
 On the page:
 
 1. Sidebar, **Check API Health**. Success text is `Backend status: ready`.
@@ -308,7 +315,13 @@ uv run pytest
 docker compose up --build
 ```
 
-Open http://127.0.0.1:8502. Stop with Ctrl+C, then `docker compose down` if you want the containers removed.
+Open http://127.0.0.1:8501. The frontend service publishes `8501:8501`. The backend stays on the Docker network at `http://backend:8000` and is not published on your computer.
+
+Stop with Ctrl+C, then:
+
+```bash
+docker compose down
+```
 
 ## 6. Code, line by line
 
@@ -437,10 +450,13 @@ return predictions.tolist()
 The page reads the API address once:
 
 ```python
-API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8002")
+API_BASE_URL = os.getenv(
+    "API_BASE_URL",
+    "http://127.0.0.1:8000"
+)
 ```
 
-Unset variable means port 8002. Set `API_BASE_URL` when the API is on another port.
+Local default is http://127.0.0.1:8000. In Docker Compose, Compose sets `API_BASE_URL=http://backend:8000`. The page itself listens on http://127.0.0.1:8501.
 
 After a file is chosen, `frontend/api_client.py` sends it:
 

@@ -20,7 +20,7 @@ def test_streamlit_application_renders():
     ).run()
 
     assert not at.exception
-    assert at.title[0].value == "ML Prediction Platform"
+    assert at.title[0].value == "Fashion-MNIST Model Serving"
     assert len(at.file_uploader) == 1
 
     assert any(

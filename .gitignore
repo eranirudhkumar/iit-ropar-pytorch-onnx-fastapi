@@ -35,3 +35,6 @@ htmlcov/
 
 # ONNX export logs
 artifacts/export_report/
+
+# Fashion-MNIST download cache for sample images
+samples/_fashion_mnist/

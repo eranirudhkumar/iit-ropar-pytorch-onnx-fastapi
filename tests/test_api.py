@@ -73,7 +73,7 @@ def test_readiness(client):
 def test_prediction_success(client):
 
     response = client.post(
-        "/predict",
+        "/v1/predict",
         files={
             "file": ("image.png", b"image", "image/png")
         }
@@ -89,7 +89,7 @@ def test_prediction_success(client):
 
 def test_missing_file(client):
 
-    response = client.post("/predict")
+    response = client.post("/v1/predict")
 
     assert response.status_code == 422
 
@@ -102,7 +102,7 @@ def test_upload_too_large(client, monkeypatch):
     )
 
     response = client.post(
-        "/predict",
+        "/v1/predict",
         files={
             "file": ("image.png", b"12345", "image/png")
         }
@@ -114,7 +114,7 @@ def test_upload_too_large(client, monkeypatch):
 def test_unreadable_image(client):
 
     response = client.post(
-        "/predict",
+        "/v1/predict",
         files={
             "file": ("notes.txt", b"bad", "text/plain")
         }
@@ -137,7 +137,7 @@ def test_prediction_when_model_not_ready(client):
     client.app.state.model = None
 
     response = client.post(
-        "/predict",
+        "/v1/predict",
         files={
             "file": ("image.png", b"image", "image/png")
         }
@@ -154,7 +154,7 @@ def test_prediction_internal_error(client):
     client.app.state.model.predict = failing_prediction
 
     response = client.post(
-        "/predict",
+        "/v1/predict",
         files={
             "file": ("image.png", b"image", "image/png")
         }

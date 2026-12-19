@@ -236,7 +236,7 @@ from frontend.components.result_view import (
 # 1. Application configuration
 
 st.set_page_config(
-    page_title="ML Prediction Platform",
+    page_title="DeployAI Fashion-MNIST Serving",
     page_icon="🤖",
     layout="centered"
 )
@@ -252,10 +252,11 @@ API_BASE_URL = os.getenv(
 
 # 3. Application header
 
-st.title("ML Prediction Platform")
+st.title("Fashion-MNIST Model Serving")
 
 st.caption(
-    "PyTorch model deployed using ONNX Runtime and FastAPI."
+    "DeployAI Winter School 2026, SAIDE, IIT Ropar. "
+    "ONNX Runtime inference API with FastAPI and Streamlit."
 )
 
 st.divider()

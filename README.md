@@ -23,7 +23,7 @@ Terminal 2, checks and the page:
 
 ```bash
 curl http://127.0.0.1:8000/health/ready
-curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/predict
+curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/v1/predict
 uv sync --extra frontend --group dev
 API_BASE_URL=http://127.0.0.1:8000 uv run streamlit run frontend/streamlit_app.py
 ```
@@ -60,8 +60,8 @@ flowchart TD
   contract[artifacts/fashion_classifier_contract.json]
 
   you -->|upload a photo| page
-  you -->|curl POST /predict| api
-  page -->|POST /predict| api
+  you -->|curl POST /v1/predict| api
+  page -->|POST /v1/predict| api
   api -->|image bytes, max 5 MB| prep
   prep -->|read ten class names| contract
   prep -->|float32 image, shape 1 x 1 x 28 x 28| runtime
@@ -98,7 +98,7 @@ sequenceDiagram
   participant ORT as ONNX Runtime
 
   You->>Page: Choose a photo and press Generate Prediction
-  Page->>API: POST /predict, form field name file
+  Page->>API: POST /v1/predict, form field name file
   API->>API: Read at most 5 MB plus 1 byte
   alt File is larger than 5 MB
     API-->>Page: HTTP 413
@@ -134,7 +134,7 @@ Inside Docker, `compose.yaml` maps the page as `8501:8501`. The page reaches the
 ```text
 pytorch-onnx-fastapi/
   app/
-    main.py            routes: /health/live, /health/ready, /predict
+    main.py            routes: /health/live, /health/ready, /v1/predict
     inference.py       ONNXModel.predict
     schemas.py         PredictionResponse
   frontend/
@@ -161,7 +161,7 @@ A few Python files begin with a long block of lines that start with `#`. Python 
 frontend/streamlit_app.py
   render_input_form()                         frontend/components/input_form.py
   predict(base_url, image, filename)          frontend/api_client.py
-    POST {API_BASE_URL}/predict
+    POST {API_BASE_URL}/v1/predict
       predict(file)                           app/main.py
         ONNXModel.predict(image_bytes)        app/inference.py
           Pillow: grayscale 28 x 28
@@ -256,7 +256,7 @@ curl http://127.0.0.1:8000/health/ready
 ### Step 4, one prediction with curl
 
 ```bash
-curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/predict
+curl -F "file=@/path/to/photo.png" http://127.0.0.1:8000/v1/predict
 ```
 
 `-F` sends a form. The field name is `file`. Any PNG or JPEG is fine. The server resizes it.
@@ -272,7 +272,7 @@ import requests
 
 with open("photo.png", "rb") as image_file:
     response = requests.post(
-        "http://127.0.0.1:8000/predict",
+        "http://127.0.0.1:8000/v1/predict",
         files={"file": ("photo.png", image_file, "image/png")},
         timeout=15,
     )
@@ -366,7 +366,7 @@ app = FastAPI(
 </details>
 
 <details>
-<summary>POST /predict, app/main.py</summary>
+<summary>POST /v1/predict, app/main.py</summary>
 
 ```python
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -463,7 +463,7 @@ After a file is chosen, `frontend/api_client.py` sends it:
 ```python
 requests.request(
     method="POST",
-    url=f"{base_url.rstrip('/')}/predict",
+    url=f"{base_url.rstrip('/')}/v1/predict",
     files={"file": (filename, image, "application/octet-stream")},
     timeout=15,
 )

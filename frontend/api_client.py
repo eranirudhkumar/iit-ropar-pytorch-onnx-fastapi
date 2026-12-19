@@ -93,7 +93,7 @@ def predict(
     timeout: int = 15
 ) -> dict:
 
-    url = f"{base_url.rstrip('/')}/predict"
+    url = f"{base_url.rstrip('/')}/v1/predict"
 
     result = _request_json(
         method="POST",

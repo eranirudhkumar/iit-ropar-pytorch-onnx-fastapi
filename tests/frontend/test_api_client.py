@@ -68,7 +68,7 @@ def test_prediction_success(monkeypatch):
     def fake_request(**kwargs):
 
         assert kwargs["method"] == "POST"
-        assert kwargs["url"] == "http://localhost:8002/predict"
+        assert kwargs["url"] == "http://localhost:8002/v1/predict"
 
         assert kwargs["files"]["file"][1] == b"image"
 

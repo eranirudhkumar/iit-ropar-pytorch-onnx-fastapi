@@ -175,7 +175,7 @@ def readiness_check(request: Request):
 
 # Prediction endpoint.
 @app.post(
-    "/predict",
+    "/v1/predict",
     response_model=PredictionResponse
 )
 def predict(
